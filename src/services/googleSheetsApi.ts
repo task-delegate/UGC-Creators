@@ -46,14 +46,69 @@ export function formatTimestamp(date: Date = new Date()): string {
   const hours = pad(date.getHours());
   const minutes = pad(date.getMinutes());
   const seconds = pad(date.getSeconds());
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 }
 
-export function parseTimestampMonthYear(ts: string): { month: number; year: number } | null {
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+export function detectSheetDateOrder(timestamps: string[]): 'DMY' | 'MDY' {
+  let dmyEvidence = 0;
+  let mdyEvidence = 0;
+
+  for (const ts of timestamps) {
+    const trimmed = ts.trim();
+    if (!trimmed) continue;
+    // Skip ISO YYYY-MM-DD
+    if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(trimmed)) continue;
+
+    const match = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+    if (match) {
+      const first = Number(match[1]);
+      const second = Number(match[2]);
+      if (first > 12 && second >= 1 && second <= 12) {
+        dmyEvidence += 1;
+      } else if (second > 12 && first >= 1 && first <= 12) {
+        mdyEvidence += 1;
+      }
+    }
+  }
+
+  return mdyEvidence > dmyEvidence ? 'MDY' : 'DMY';
+}
+
+export function parseTimestampMonthYear(
+  ts: string,
+  preferredOrder: 'DMY' | 'MDY' = 'DMY'
+): { month: number; year: number } | null {
   const trimmed = ts.trim();
   if (!trimmed) return null;
 
-  // Handle YYYY-MM-DD or YYYY/MM/DD
+  // 1. Handle YYYY-MM-DD or YYYY/MM/DD
   const isoLike = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (isoLike) {
     const year = Number(isoLike[1]);
@@ -63,15 +118,36 @@ export function parseTimestampMonthYear(ts: string): { month: number; year: numb
     }
   }
 
-  // Handle DD/MM/YYYY or MM/DD/YYYY (Google Sheets regional formats)
-  const slashMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  // 2. Handle named month formats like "17-Dec-2026", "17 Dec 2026", "Dec 17, 2026"
+  const namedMonthMatch = trimmed.match(
+    /(?:^|\b)(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b[\s,-]*(\d{1,2})?[\s,-]*(\d{2,4})/i
+  );
+  if (namedMonthMatch) {
+    const month = MONTH_NAME_MAP[namedMonthMatch[1].toLowerCase()];
+    let year = Number(namedMonthMatch[3]);
+    if (year < 100) year += 2000;
+    if (month && year >= 1990 && year <= 2100) {
+      return { month, year };
+    }
+  }
+
+  // 3. Handle DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY (or MM/DD/YYYY if preferredOrder === 'MDY')
+  const slashMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
   if (slashMatch) {
     const first = Number(slashMatch[1]);
     const second = Number(slashMatch[2]);
-    const year = Number(slashMatch[3]);
+    let year = Number(slashMatch[3]);
+    if (year < 100) year += 2000;
+
     if (year >= 1990 && year <= 2100) {
-      // If first > 12 it must be DD/MM/YYYY, otherwise assume MM/DD/YYYY (Google Sheets default)
-      const month = first > 12 ? second : first;
+      let month: number;
+      if (first > 12) {
+        month = second;
+      } else if (second > 12) {
+        month = first;
+      } else {
+        month = preferredOrder === 'MDY' ? first : second;
+      }
       if (month >= 1 && month <= 12) {
         return { month, year };
       }

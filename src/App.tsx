@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
-  Table2,
   Search,
   RefreshCw,
   Plus,
@@ -12,6 +11,9 @@ import {
   FolderSync,
   Download,
   X,
+  Columns3,
+  Eye,
+  Trash2,
 } from 'lucide-react';
 import {
   clearAccessToken,
@@ -24,6 +26,7 @@ import {
   AuthExpiredError,
   createCollabSpreadsheet,
   deleteSheetRows,
+  detectSheetDateOrder,
   fetchSheetValues,
   fetchSpreadsheetMetadata,
   formatTimestamp,
@@ -57,10 +60,12 @@ import {
   ConfirmActionModal,
   ConfirmDialogDetail,
 } from './components/ConfirmActionModal';
+import { TrackingPreviewModal } from './components/TrackingPreviewModal';
 
 const RECENT_SHEETS_STORAGE_KEY = 'collabsheet_recent_v1';
 const ACTIVE_SHEET_STORAGE_KEY = 'collabsheet_active_id_v1';
 const APPS_SCRIPT_URL_STORAGE_KEY = 'collabsheet_apps_script_url_v1';
+const HIDDEN_COLUMNS_STORAGE_KEY = 'collabsheet_hidden_cols_v1';
 const DEFAULT_SPREADSHEET_ID = '1iZgFfIEa5sDX3hQbTWKbfxvBXtIjjin26tbd_x2MPac';
 
 const MONTH_OPTIONS = [
@@ -164,6 +169,27 @@ export default function App() {
   const [productFilter, setProductFilter] = useState('all');
   const [confirmationFilter, setConfirmationFilter] = useState('all');
 
+  // Column visibility, fit trigger & centered link preview
+  const [hiddenColumns, setHiddenColumns] = useState<Set<ColumnKey>>(() => {
+    try {
+      const raw = localStorage.getItem(HIDDEN_COLUMNS_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return new Set();
+      const validKeys = new Set(SHEET_COLUMNS.map((c) => c.key));
+      const filtered = parsed.filter((k): k is ColumnKey => validKeys.has(k));
+      if (filtered.length >= SHEET_COLUMNS.length) return new Set();
+      return new Set(filtered);
+    } catch {
+      return new Set();
+    }
+  });
+  const [showColumnsMenu, setShowColumnsMenu] = useState(false);
+  const [fitColumnsTrigger, setFitColumnsTrigger] = useState(0);
+  const [trackingPreviewUrl, setTrackingPreviewUrl] = useState<string | null>(
+    null
+  );
+
   // Confirmation modal
   const [modalAction, setModalAction] = useState<PendingModalAction | null>(null);
   const [isSubmittingModal, setIsSubmittingModal] = useState(false);
@@ -171,6 +197,32 @@ export default function App() {
   const rowsRef = useRef<SheetRow[]>(rows);
   rowsRef.current = rows;
   const hasAttemptedAutoConnectRef = useRef(false);
+  const columnsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        HIDDEN_COLUMNS_STORAGE_KEY,
+        JSON.stringify(Array.from(hiddenColumns))
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [hiddenColumns]);
+
+  useEffect(() => {
+    if (!showColumnsMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        columnsMenuRef.current &&
+        !columnsMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowColumnsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [showColumnsMenu]);
 
   const handleAuthExpired = useCallback(() => {
     clearAccessToken();
@@ -574,16 +626,49 @@ export default function App() {
     });
   };
 
+  const toggleColumnVisibility = useCallback((colKey: ColumnKey) => {
+    setHiddenColumns((prev) => {
+      const next = new Set(prev);
+      if (next.has(colKey)) {
+        next.delete(colKey);
+      } else {
+        if (SHEET_COLUMNS.length - next.size <= 1) return prev;
+        next.add(colKey);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleHideColumn = useCallback((colKey: ColumnKey) => {
+    setHiddenColumns((prev) => {
+      if (prev.has(colKey) || SHEET_COLUMNS.length - prev.size <= 1) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(colKey);
+      return next;
+    });
+  }, []);
+
+  const showAllColumns = useCallback(() => {
+    setHiddenColumns(new Set());
+  }, []);
+
   const dirtyRows = useMemo(() => rows.filter((r) => isRowDirty(r)), [rows]);
+
+  const sheetDateOrder = useMemo(
+    () => detectSheetDateOrder(rows.map((r) => r.values.timestamp)),
+    [rows]
+  );
 
   const availableYears = useMemo(() => {
     const years = new Set<number>([new Date().getFullYear()]);
     rows.forEach((r) => {
-      const parsed = parseTimestampMonthYear(r.values.timestamp);
+      const parsed = parseTimestampMonthYear(r.values.timestamp, sheetDateOrder);
       if (parsed) years.add(parsed.year);
     });
     return Array.from(years).sort((a, b) => b - a);
-  }, [rows]);
+  }, [rows, sheetDateOrder]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -606,7 +691,10 @@ export default function App() {
     return rows.filter((row) => {
       // Keep unsaved brand-new rows visible while editing unless actively searching
       if (monthFilter !== 'all' || yearFilter !== 'all') {
-        const parsed = parseTimestampMonthYear(row.values.timestamp);
+        const parsed = parseTimestampMonthYear(
+          row.values.timestamp,
+          sheetDateOrder
+        );
         if (!parsed) {
           if (!row.isNew) return false;
         } else {
@@ -646,6 +734,7 @@ export default function App() {
     });
   }, [
     rows,
+    sheetDateOrder,
     searchQuery,
     monthFilter,
     yearFilter,
@@ -986,30 +1075,27 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
-      {/* Top Bar (3 zones: Brand/Sheet · Sync Status · Actions) */}
-      <header className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-6 shrink-0">
+      {/* Top Bar (3 zones: Brand Logo/Sheet · Sync Status · Actions) */}
+      <header className="bg-white border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-6 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-md bg-emerald-600 text-white flex items-center justify-center shrink-0">
-            <Table2 className="w-4 h-4" />
-          </div>
-          <div className="min-w-0 flex items-center gap-2.5">
-            <span className="text-sm font-bold text-slate-900 whitespace-nowrap shrink-0">
-              CollabSheet Sync
-            </span>
-            {spreadsheetInfo && (
-              <>
-                <span className="text-slate-300" aria-hidden="true">
-                  /
-                </span>
-                <span
-                  className="text-sm font-medium text-slate-700 truncate max-w-[260px]"
-                  title={spreadsheetInfo.title}
-                >
-                  {spreadsheetInfo.title}
-                </span>
-              </>
-            )}
-          </div>
+          <img
+            src="/assets/aistudio/hektorindia_logo-removebg-preview_f57469c5.png"
+            alt="Brand Logo"
+            className="h-8 w-auto object-contain shrink-0"
+          />
+          {spreadsheetInfo && (
+            <div className="min-w-0 flex items-center gap-2.5">
+              <span className="text-slate-300" aria-hidden="true">
+                /
+              </span>
+              <span
+                className="text-sm font-semibold text-slate-800 truncate max-w-[260px]"
+                title={spreadsheetInfo.title}
+              >
+                {spreadsheetInfo.title}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="hidden lg:flex items-center gap-3 text-xs text-slate-500 whitespace-nowrap shrink-0">
@@ -1190,7 +1276,105 @@ export default function App() {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {selectedRowIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModalAction({
+                      kind: 'delete_rows',
+                      rowIds: Array.from(selectedRowIds),
+                    })
+                  }
+                  className="px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete ({selectedRowIds.size})</span>
+                </button>
+              )}
+
+              {/* Hide / Show Columns Menu */}
+              <div className="relative" ref={columnsMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowColumnsMenu((v) => !v)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    hiddenColumns.size > 0
+                      ? 'text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100'
+                      : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <Columns3 className="w-3.5 h-3.5" />
+                  <span>
+                    Columns
+                    {hiddenColumns.size > 0
+                      ? ` (${hiddenColumns.size} hidden)`
+                      : ''}
+                  </span>
+                </button>
+
+                {showColumnsMenu && (
+                  <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl z-40 py-2">
+                    <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Visible Columns
+                      </span>
+                      {hiddenColumns.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={showAllColumns}
+                          className="text-xs font-medium text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Show All</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-72 overflow-y-auto py-1">
+                      {SHEET_COLUMNS.map((col) => {
+                        const isVisible = !hiddenColumns.has(col.key);
+                        const isLastVisible =
+                          isVisible &&
+                          SHEET_COLUMNS.length - hiddenColumns.size <= 1;
+                        return (
+                          <label
+                            key={col.key}
+                            className={`px-3 py-1.5 flex items-center gap-2.5 text-xs select-none ${
+                              isLastVisible
+                                ? 'text-slate-400 cursor-not-allowed'
+                                : 'text-slate-700 hover:bg-slate-50 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isVisible}
+                              disabled={isLastVisible}
+                              onChange={() => toggleColumnVisibility(col.key)}
+                              className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                            />
+                            <span className="font-mono-tabular text-[11px] text-slate-400 w-4">
+                              {col.letter}
+                            </span>
+                            <span className="truncate font-medium">
+                              {col.label}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFitColumnsTrigger((n) => n + 1)}
+                title="Auto-fit all column widths to content"
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                Fit Columns
+              </button>
+
               <button
                 type="button"
                 onClick={() =>
@@ -1283,6 +1467,8 @@ export default function App() {
             totalRowCount={rows.length}
             isLoading={isLoadingSheet}
             hasHeaders={hasHeaders}
+            hiddenColumns={hiddenColumns}
+            fitColumnsTrigger={fitColumnsTrigger}
             selectedRowIds={selectedRowIds}
             recentlySyncedRowIds={recentlySyncedRowIds}
             onToggleRowSelect={handleToggleRowSelect}
@@ -1290,21 +1476,17 @@ export default function App() {
             onUpdateCell={handleUpdateCell}
             onUpdateMultipleCells={handleUpdateMultipleCells}
             onAddRow={handleAddRow}
-            onDeleteSelected={() =>
-              setModalAction({
-                kind: 'delete_rows',
-                rowIds: Array.from(selectedRowIds),
-              })
-            }
+            onHideColumn={handleHideColumn}
+            onOpenTrackingLink={(url) => setTrackingPreviewUrl(url)}
             onInitializeHeaders={() => setModalAction({ kind: 'init_headers' })}
             onClearFilters={clearAllFilters}
             hasActiveFilters={hasActiveFilters}
           />
 
-          {/* Bottom Google Sheets Tabs & Count Bar */}
+          {/* Bottom Google Sheets Primary Tab & Count Bar */}
           <footer className="bg-slate-100 border-t border-slate-300 px-4 py-1.5 flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-1 overflow-x-auto">
-              {spreadsheetInfo.tabs.map((tab) => {
+              {spreadsheetInfo.tabs.slice(0, 1).map((tab) => {
                 const isActive = tab.title === activeTabTitle;
                 return (
                   <button
@@ -1354,6 +1536,12 @@ export default function App() {
           onCancel={() => !isSubmittingModal && setModalAction(null)}
         />
       )}
+
+      {/* Centered In-Page Preview Modal for Tracking Links */}
+      <TrackingPreviewModal
+        url={trackingPreviewUrl}
+        onClose={() => setTrackingPreviewUrl(null)}
+      />
     </div>
   );
 }

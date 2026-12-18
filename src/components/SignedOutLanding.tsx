@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Table2,
   ArrowLeftRight,
   Filter,
   Layers,
@@ -59,14 +58,13 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-8">
-        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-          <div className="w-8 h-8 rounded-md bg-emerald-600 text-white flex items-center justify-center">
-            <Table2 className="w-4 h-4" />
-          </div>
-          <span className="text-lg font-bold tracking-tight text-slate-900">
-            CollabSheet Sync
-          </span>
+      <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-8">
+        <div className="flex items-center whitespace-nowrap shrink-0">
+          <img
+            src="/assets/aistudio/hektorindia_logo-removebg-preview_f57469c5.png"
+            alt="Brand Logo"
+            className="h-9 w-auto object-contain"
+          />
         </div>
         <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
           Google Sheets Workspace

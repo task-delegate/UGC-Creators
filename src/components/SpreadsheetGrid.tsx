@@ -5,8 +5,7 @@ import {
   Copy,
   Check,
   Plus,
-  Trash2,
-  FunctionSquare,
+  EyeOff,
 } from 'lucide-react';
 import {
   ColumnKey,
@@ -38,6 +37,8 @@ interface SpreadsheetGridProps {
   totalRowCount: number;
   isLoading: boolean;
   hasHeaders: boolean;
+  hiddenColumns: Set<ColumnKey>;
+  fitColumnsTrigger: number;
   selectedRowIds: Set<string>;
   recentlySyncedRowIds: Set<string>;
   onToggleRowSelect: (clientId: string) => void;
@@ -48,7 +49,8 @@ interface SpreadsheetGridProps {
     patch: Partial<Record<ColumnKey, string>>
   ) => void;
   onAddRow: () => void;
-  onDeleteSelected: () => void;
+  onHideColumn: (colKey: ColumnKey) => void;
+  onOpenTrackingLink: (url: string) => void;
   onInitializeHeaders: () => void;
   onClearFilters: () => void;
   hasActiveFilters: boolean;
@@ -59,6 +61,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   totalRowCount,
   isLoading,
   hasHeaders,
+  hiddenColumns,
+  fitColumnsTrigger,
   selectedRowIds,
   recentlySyncedRowIds,
   onToggleRowSelect,
@@ -66,7 +70,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   onUpdateCell,
   onUpdateMultipleCells,
   onAddRow,
-  onDeleteSelected,
+  onHideColumn,
+  onOpenTrackingLink,
   onInitializeHeaders,
   onClearFilters,
   hasActiveFilters,
@@ -78,6 +83,100 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [highlightedOptionIdx, setHighlightedOptionIdx] = useState<number>(0);
   const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
 
+  const COL_WIDTHS_STORAGE_KEY = 'collabsheet_col_widths_v1';
+
+  const [colWidths, setColWidths] = useState<Record<ColumnKey, number>>(() => {
+    const defaults = Object.fromEntries(
+      SHEET_COLUMNS.map((c) => [c.key, c.widthPx])
+    ) as Record<ColumnKey, number>;
+    try {
+      const saved = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<Record<ColumnKey, number>>;
+        return { ...defaults, ...parsed };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return defaults;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(colWidths));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [colWidths]);
+
+  const computeAutoFitWidth = (col: SheetColumnDef): number => {
+    const headerChars = col.label.length;
+    let maxCellChars = 0;
+    for (const r of rows) {
+      const len = (r.values[col.key] || '').length;
+      if (len > maxCellChars) maxCellChars = len;
+    }
+    const computed = Math.max(
+      headerChars * 8.4 + 28,
+      maxCellChars * 7.6 + 34,
+      84
+    );
+    return Math.min(520, Math.round(computed));
+  };
+
+  const handleAutoFitColumn = (col: SheetColumnDef) => {
+    const nextWidth = computeAutoFitWidth(col);
+    setColWidths((prev) => ({ ...prev, [col.key]: nextWidth }));
+  };
+
+  const visibleColumns = useMemo(
+    () => SHEET_COLUMNS.filter((c) => !hiddenColumns.has(c.key)),
+    [hiddenColumns]
+  );
+
+  const handleAutoFitAll = () => {
+    setColWidths((prev) => {
+      const next = { ...prev };
+      for (const col of SHEET_COLUMNS) {
+        next[col.key] = computeAutoFitWidth(col);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (fitColumnsTrigger > 0) {
+      handleAutoFitAll();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitColumnsTrigger]);
+
+  const handleStartColumnResize = (
+    e: React.MouseEvent,
+    colKey: ColumnKey
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = colWidths[colKey] || 150;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const delta = moveEvent.clientX - startX;
+      const nextWidth = Math.max(68, Math.min(640, startWidth + delta));
+      setColWidths((prev) => ({ ...prev, [colKey]: nextWidth }));
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+    };
+
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const cellRefs = useRef<Record<string, HTMLTableCellElement | null>>({});
   const inputRef = useRef<HTMLInputElement>(null);
@@ -86,32 +185,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     () => (activeCell ? rows.find((r) => r.clientId === activeCell.clientId) : undefined),
     [activeCell, rows]
   );
-
-  const activeColumnDef = useMemo(
-    () =>
-      activeCell
-        ? SHEET_COLUMNS.find((c) => c.key === activeCell.colKey)
-        : undefined,
-    [activeCell]
-  );
-
-  const activeCellCoordinate = useMemo(() => {
-    if (!activeCell || !activeRow || !activeColumnDef) return '—';
-    const rowNum = activeRow.sheetRowNumber ?? rows.indexOf(activeRow) + 2;
-    return `${activeColumnDef.letter}${rowNum}`;
-  }, [activeCell, activeRow, activeColumnDef, rows]);
-
-  const activeCellDisplayValue = useMemo(() => {
-    if (!activeCell || !activeRow) return '';
-    if (
-      editingCell &&
-      editingCell.clientId === activeCell.clientId &&
-      editingCell.colKey === activeCell.colKey
-    ) {
-      return draftValue;
-    }
-    return activeRow.values[activeCell.colKey] ?? '';
-  }, [activeCell, activeRow, editingCell, draftValue]);
 
   const updateDropdownAnchor = (clientId: string, colKey: ColumnKey) => {
     const el = cellRefs.current[`${clientId}:${colKey}`];
@@ -234,19 +307,19 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   };
 
   const moveActiveCell = (dRow: number, dCol: number) => {
-    if (!activeCell || rows.length === 0) return;
+    if (!activeCell || rows.length === 0 || visibleColumns.length === 0) return;
     const rowIdx = rows.findIndex((r) => r.clientId === activeCell.clientId);
-    const colIdx = SHEET_COLUMNS.findIndex((c) => c.key === activeCell.colKey);
+    const colIdx = visibleColumns.findIndex((c) => c.key === activeCell.colKey);
     if (rowIdx === -1 || colIdx === -1) return;
 
     const nextRowIdx = Math.max(0, Math.min(rows.length - 1, rowIdx + dRow));
     const nextColIdx = Math.max(
       0,
-      Math.min(SHEET_COLUMNS.length - 1, colIdx + dCol)
+      Math.min(visibleColumns.length - 1, colIdx + dCol)
     );
     const nextCell = {
       clientId: rows[nextRowIdx].clientId,
-      colKey: SHEET_COLUMNS[nextColIdx].key,
+      colKey: visibleColumns[nextColIdx].key,
     };
     setActiveCell(nextCell);
     cellRefs.current[`${nextCell.clientId}:${nextCell.colKey}`]?.scrollIntoView({
@@ -374,7 +447,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     e.preventDefault();
     const cleanedLines = text.replace(/\r\n/g, '\n').split('\n');
     const startRowIdx = rows.findIndex((r) => r.clientId === activeCell.clientId);
-    const startColIdx = SHEET_COLUMNS.findIndex(
+    const startColIdx = visibleColumns.findIndex(
       (c) => c.key === activeCell.colKey
     );
     if (startRowIdx === -1 || startColIdx === -1) return;
@@ -388,7 +461,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const cells = line.split('\t');
       const patch: Partial<Record<ColumnKey, string>> = {};
       cells.forEach((val, cOffset) => {
-        const targetCol = SHEET_COLUMNS[startColIdx + cOffset];
+        const targetCol = visibleColumns[startColIdx + cOffset];
         if (targetCol && targetCol.kind !== 'timestamp') {
           patch[targetCol.key] = val.trim();
         }
@@ -431,7 +504,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'timestamp') {
       return (
         <span className="font-mono-tabular text-[11px] text-slate-500 truncate">
-          {val || 'Auto on save'}
+          {val || 'Auto date & time'}
         </span>
       );
     }
@@ -471,17 +544,87 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       );
     }
 
+    if (col.key === 'instagramHandle') {
+      const trimmed = val.trim();
+      if (!trimmed) {
+        return <span className="text-xs text-slate-400" />;
+      }
+      const igHref = /^https?:\/\//i.test(trimmed)
+        ? trimmed
+        : /^(www\.)?instagram\.com\//i.test(trimmed)
+        ? `https://${trimmed}`
+        : `https://www.instagram.com/${encodeURIComponent(
+            trimmed.replace(/^@+/, '')
+          )}/`;
+
+      return (
+        <a
+          href={igHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          title={`Open ${trimmed} on Instagram`}
+          className="text-xs font-medium text-blue-600 hover:text-blue-800 underline truncate block"
+        >
+          {val}
+        </a>
+      );
+    }
+
+    if (col.key === 'emailId') {
+      const trimmed = val.trim();
+      if (!trimmed) {
+        return <span className="text-xs text-slate-400" />;
+      }
+      return (
+        <a
+          href={`mailto:${trimmed}`}
+          onClick={(e) => e.stopPropagation()}
+          title={`Email ${trimmed}`}
+          className="text-xs font-medium text-blue-600 hover:text-blue-800 underline truncate block"
+        >
+          {val}
+        </a>
+      );
+    }
+
     if (col.key === 'trackingDetails') {
       const cellKey = `${row.clientId}:${col.key}`;
+      const urlSplitRegex = /(https?:\/\/[^\s]+|www\.[^\s]+)/gi;
+      const parts = val ? val.split(urlSplitRegex) : [];
+
       return (
         <div className="flex items-center justify-between gap-1.5 w-full group/tracking">
-          <span
-            className={`text-xs font-mono-tabular truncate ${
-              val ? 'text-slate-900' : 'text-slate-400 font-sans'
-            }`}
-          >
-            {val || col.placeholder}
-          </span>
+          {val ? (
+            <span className="text-xs font-mono-tabular truncate text-slate-900">
+              {parts.map((part, idx) => {
+                if (/^(https?:\/\/|www\.)/i.test(part)) {
+                  const href = /^https?:\/\//i.test(part)
+                    ? part
+                    : `https://${part}`;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenTrackingLink(href);
+                      }}
+                      title={`Preview tracking link: ${href}`}
+                      className="text-blue-600 hover:text-blue-800 underline font-medium cursor-pointer text-left"
+                    >
+                      {part}
+                    </button>
+                  );
+                }
+                return <React.Fragment key={idx}>{part}</React.Fragment>;
+              })}
+            </span>
+          ) : (
+            <span className="text-xs text-slate-400 truncate">
+              {col.placeholder}
+            </span>
+          )}
           {val && (
             <button
               type="button"
@@ -513,57 +656,17 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white border-t border-slate-200">
-      {/* Google Sheets Formula / Name Bar */}
-      <div className="flex items-center border-b border-slate-200 bg-white px-2 py-1.5 gap-2 shrink-0">
-        <div
-          className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-mono-tabular font-semibold text-slate-700 text-center shrink-0"
-          title="Active cell coordinate"
-        >
-          {activeCellCoordinate}
-        </div>
-        <div className="h-4 w-px bg-slate-200 shrink-0" />
-        <FunctionSquare className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
-        <input
-          type="text"
-          value={activeCellDisplayValue}
-          disabled={!activeCell || activeColumnDef?.kind === 'timestamp'}
-          onChange={(e) => {
-            if (!activeCell || activeColumnDef?.kind === 'timestamp') return;
-            commitValue(activeCell.clientId, activeCell.colKey, e.target.value);
-          }}
-          placeholder={
-            activeCell
-              ? activeColumnDef?.kind === 'timestamp'
-                ? 'Timestamp is auto-generated'
-                : `Edit ${activeColumnDef?.label ?? 'cell'}...`
-              : 'Select any cell to view or edit'
-          }
-          className="flex-1 min-w-0 px-2 py-1 text-xs text-slate-900 bg-transparent focus:outline-none disabled:text-slate-400"
-        />
-
-        {selectedRowIds.size > 0 && (
-          <button
-            type="button"
-            onClick={onDeleteSelected}
-            className="px-3 py-1 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded hover:bg-rose-100 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Delete ({selectedRowIds.size})</span>
-          </button>
-        )}
-      </div>
-
       {/* Header initialization banner if connected sheet tab is completely empty */}
       {!isLoading && !hasHeaders && (
-        <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-4 shrink-0">
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-4 shrink-0">
           <p className="text-xs text-amber-900">
             Row 1 in this Google Sheet tab is currently empty. Initialize Row 1 with the standard
-            column headers (Timestamp, NAME, CONTACT, ... Tracking details).
+            column headers (Timestamp, Name, Contact, ... Tracking Details).
           </p>
           <button
             type="button"
             onClick={onInitializeHeaders}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-md whitespace-nowrap shrink-0"
+            className="px-3 py-1 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-md whitespace-nowrap shrink-0"
           >
             Write Row 1 Headers
           </button>
@@ -579,10 +682,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         onCopy={handleGridCopy}
         className="flex-1 overflow-auto focus:outline-none relative bg-slate-50/40"
       >
-        <table className="border-collapse table-fixed w-max min-w-full bg-white">
+        <table
+          style={{
+            width: `${
+              64 +
+              visibleColumns.reduce(
+                (acc, c) => acc + (colWidths[c.key] ?? c.widthPx),
+                0
+              )
+            }px`,
+          }}
+          className="border-collapse table-fixed bg-white"
+        >
+          <colgroup>
+            <col style={{ width: '64px' }} />
+            {visibleColumns.map((col) => (
+              <col
+                key={col.key}
+                style={{ width: `${colWidths[col.key] ?? col.widthPx}px` }}
+              />
+            ))}
+          </colgroup>
           <thead className="sticky top-0 z-20">
             {/* Row 0: Google Sheets Column Letters (A..L) */}
-            <tr className="bg-slate-100 border-b border-slate-300 h-7">
+            <tr className="bg-slate-100 border-b border-slate-300 h-6">
               <th className="sticky left-0 z-30 w-16 min-w-16 bg-slate-100 border-r border-slate-300 px-1.5 text-center">
                 <input
                   type="checkbox"
@@ -592,62 +715,97 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer align-middle"
                 />
               </th>
-              {SHEET_COLUMNS.map((col) => {
+              {visibleColumns.map((col) => {
                 const isColActive = activeCell?.colKey === col.key;
+                const width = colWidths[col.key] ?? col.widthPx;
                 return (
                   <th
                     key={col.key}
-                    style={{ width: `${col.widthPx}px`, minWidth: `${col.widthPx}px` }}
-                    className={`border-r border-slate-300 text-[11px] font-mono-tabular font-semibold select-none ${
+                    style={{ width: `${width}px`, minWidth: `${width}px` }}
+                    className={`group/colhead relative border-r border-slate-300 text-[11px] font-mono-tabular font-semibold select-none ${
                       isColActive
                         ? 'bg-emerald-100 text-emerald-900'
                         : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    {col.letter}
+                    <span>{col.letter}</span>
+                    {visibleColumns.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onHideColumn(col.key);
+                        }}
+                        title={`Hide ${col.label} column`}
+                        className="opacity-0 group-hover/colhead:opacity-100 absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-200 transition-opacity"
+                      >
+                        <EyeOff className="w-3 h-3" />
+                      </button>
+                    )}
+                    <div
+                      onMouseDown={(e) => handleStartColumnResize(e, col.key)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleAutoFitColumn(col);
+                      }}
+                      title="Drag to resize · Double-click to fit"
+                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-500/70 transition-colors"
+                    />
                   </th>
                 );
               })}
             </tr>
 
-            {/* Row 1: Sheet Header Row (Timestamp, NAME, ...) */}
-            <tr className="bg-slate-50 border-b-2 border-slate-300 h-9">
-              <th className="sticky left-0 z-30 w-16 min-w-16 bg-slate-50 border-r border-slate-300 text-[11px] font-mono-tabular font-semibold text-slate-500 text-center">
+            {/* Row 1: Sheet Header Row (Proper Case + Bold + Emerald Fill + Centered) */}
+            <tr className="bg-emerald-800 border-b-2 border-emerald-950 h-8">
+              <th className="sticky left-0 z-30 w-16 min-w-16 bg-emerald-900 border-r border-emerald-700 text-[11px] font-mono-tabular font-bold text-emerald-100 text-center">
                 1
               </th>
-              {SHEET_COLUMNS.map((col) => (
-                <th
-                  key={col.key}
-                  style={{ width: `${col.widthPx}px`, minWidth: `${col.widthPx}px` }}
-                  className="border-r border-slate-200 px-2.5 text-left text-[11px] font-bold text-slate-800 tracking-wide truncate select-none"
-                  title={col.label}
-                >
-                  {col.label}
-                </th>
-              ))}
+              {visibleColumns.map((col) => {
+                const width = colWidths[col.key] ?? col.widthPx;
+                return (
+                  <th
+                    key={col.key}
+                    style={{ width: `${width}px`, minWidth: `${width}px` }}
+                    className="relative bg-emerald-800 border-r border-emerald-700 px-2 text-center text-[11px] font-bold text-white tracking-wide truncate select-none"
+                    title={col.label}
+                  >
+                    {col.label}
+                    <div
+                      onMouseDown={(e) => handleStartColumnResize(e, col.key)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleAutoFitColumn(col);
+                      }}
+                      title="Drag to resize · Double-click to fit"
+                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-400 transition-colors"
+                    />
+                  </th>
+                );
+              })}
             </tr>
           </thead>
 
           <tbody>
             {isLoading && rows.length === 0 ? (
-              Array.from({ length: 10 }).map((_, idx) => (
-                <tr key={`skeleton-${idx}`} className="h-[38px] border-b border-slate-200">
+              Array.from({ length: 12 }).map((_, idx) => (
+                <tr key={`skeleton-${idx}`} className="h-[30px] border-b border-slate-200">
                   <td className="sticky left-0 z-10 bg-slate-50 border-r border-slate-200 text-center text-[11px] font-mono-tabular text-slate-400">
                     {idx + 2}
                   </td>
-                  {SHEET_COLUMNS.map((col) => (
+                  {visibleColumns.map((col) => (
                     <td
                       key={col.key}
-                      className="border-r border-slate-200 px-2.5 py-2"
+                      className="border-r border-slate-200 px-2.5 py-1"
                     >
-                      <div className="h-3.5 bg-slate-100 rounded animate-pulse w-3/4" />
+                      <div className="h-3 bg-slate-100 rounded animate-pulse w-3/4" />
                     </td>
                   ))}
                 </tr>
               ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={SHEET_COLUMNS.length + 1} className="py-16 px-6 text-center">
+                <td colSpan={visibleColumns.length + 1} className="py-16 px-6 text-center">
                   <div className="max-w-md mx-auto">
                     <p className="text-sm font-semibold text-slate-900 mb-1">
                       {totalRowCount === 0
@@ -689,7 +847,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 return (
                   <tr
                     key={row.clientId}
-                    className={`h-[38px] border-b border-slate-200 transition-colors ${
+                    className={`h-[30px] border-b border-slate-200 transition-colors ${
                       isSelected
                         ? 'bg-emerald-50/40'
                         : isRecentlySynced
@@ -719,7 +877,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       </div>
                     </td>
 
-                    {SHEET_COLUMNS.map((col) => {
+                    {visibleColumns.map((col) => {
                       const isActive =
                         activeCell?.clientId === row.clientId &&
                         activeCell?.colKey === col.key;
@@ -752,7 +910,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                             }
                           }}
                           onDoubleClick={() => startEditing(row.clientId, col.key)}
-                          className={`relative border-r border-slate-200 px-2.5 py-1.5 align-middle cursor-cell ${
+                          className={`relative border-r border-slate-200 px-2 py-0.5 align-middle cursor-cell ${
                             isCellDirty ? 'bg-amber-50/70' : ''
                           } ${
                             isActive

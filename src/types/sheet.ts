@@ -42,7 +42,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'B',
     key: 'name',
-    label: 'NAME',
+    label: 'Name',
     widthPx: 168,
     kind: 'text',
     placeholder: 'Creator / full name',
@@ -50,7 +50,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'C',
     key: 'contact',
-    label: 'CONTACT',
+    label: 'Contact',
     widthPx: 138,
     kind: 'text',
     placeholder: 'Phone / WhatsApp',
@@ -58,7 +58,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'D',
     key: 'address',
-    label: 'ADDRESS',
+    label: 'Address',
     widthPx: 224,
     kind: 'text',
     placeholder: 'Shipping address',
@@ -66,7 +66,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'E',
     key: 'instagramHandle',
-    label: 'INSTAGRAM HANDLE',
+    label: 'Instagram Handle',
     widthPx: 168,
     kind: 'text',
     placeholder: '@handle',
@@ -74,7 +74,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'F',
     key: 'emailId',
-    label: 'EMAIL ID',
+    label: 'Email ID',
     widthPx: 204,
     kind: 'text',
     placeholder: 'email@domain.com',
@@ -82,7 +82,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'G',
     key: 'collabTypePay',
-    label: 'COLLAB TYPE/ PAY',
+    label: 'Collab Type / Pay',
     widthPx: 168,
     kind: 'text',
     placeholder: 'Barter / Paid amount',
@@ -90,7 +90,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'H',
     key: 'product',
-    label: 'PRODUCT',
+    label: 'Product',
     widthPx: 216,
     kind: 'product',
     placeholder: 'Type to match product',
@@ -106,7 +106,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'J',
     key: 'size',
-    label: 'SIZE',
+    label: 'Size',
     widthPx: 92,
     kind: 'size',
     placeholder: 'Size',
@@ -114,7 +114,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'K',
     key: 'confirmationMailReceived',
-    label: 'CONFIRMATION MAIL RECEVIED',
+    label: 'Confirmation Mail Received',
     widthPx: 196,
     kind: 'yesno',
     placeholder: 'Yes / No',
@@ -122,7 +122,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
   {
     letter: 'L',
     key: 'trackingDetails',
-    label: 'Tracking details',
+    label: 'Tracking Details',
     widthPx: 220,
     kind: 'tracking',
     placeholder: 'Type or paste AWB / link',
