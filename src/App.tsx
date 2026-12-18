@@ -66,7 +66,6 @@ const RECENT_SHEETS_STORAGE_KEY = 'collabsheet_recent_v1';
 const ACTIVE_SHEET_STORAGE_KEY = 'collabsheet_active_id_v1';
 const APPS_SCRIPT_URL_STORAGE_KEY = 'collabsheet_apps_script_url_v1';
 const HIDDEN_COLUMNS_STORAGE_KEY = 'collabsheet_hidden_cols_v1';
-const DEFAULT_SPREADSHEET_ID = '1iZgFfIEa5sDX3hQbTWKbfxvBXtIjjin26tbd_x2MPac';
 
 const MONTH_OPTIONS = [
   { value: '1', label: 'January' },
@@ -439,32 +438,23 @@ export default function App() {
     }
   }, []);
 
-  // Auto-connect saved Apps Script or OAuth spreadsheet on startup
+  // Auto-connect saved Apps Script URL on startup (OAuth users choose/create on Connect Your Google Sheet)
   useEffect(() => {
     if (
       !spreadsheetInfo &&
       !showConnectSwitcher &&
-      !hasAttemptedAutoConnectRef.current
+      !hasAttemptedAutoConnectRef.current &&
+      appsScriptUrl &&
+      !token
     ) {
-      if (appsScriptUrl && !token) {
-        hasAttemptedAutoConnectRef.current = true;
-        connectToAppsScript(appsScriptUrl);
-        return;
-      }
-      if (!needsAuth && token) {
-        hasAttemptedAutoConnectRef.current = true;
-        const savedId =
-          localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || DEFAULT_SPREADSHEET_ID;
-        connectToSpreadsheet(savedId, token);
-      }
+      hasAttemptedAutoConnectRef.current = true;
+      connectToAppsScript(appsScriptUrl);
     }
   }, [
-    needsAuth,
     token,
     appsScriptUrl,
     spreadsheetInfo,
     showConnectSwitcher,
-    connectToSpreadsheet,
     connectToAppsScript,
   ]);
 
@@ -1060,7 +1050,18 @@ export default function App() {
     );
   }
 
-  if (needsAuth && !appsScriptUrl) {
+  if (appsScriptUrl && !token && !spreadsheetInfo && isConnectingAppsScript) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-slate-600">
+          <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />
+          <span>Connecting to your Google Sheet...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsAuth && (!appsScriptUrl || (Boolean(appsScriptError) && !spreadsheetInfo))) {
     return (
       <SignedOutLanding
         onSignIn={handleLogin}
